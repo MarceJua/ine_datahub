@@ -3,6 +3,9 @@ uvicorn
 psycopg[binary]
 pydantic
 python-dotenv
+python-multipart
+pandas
+openpyxl
 google-genai
 httpx
 pytest

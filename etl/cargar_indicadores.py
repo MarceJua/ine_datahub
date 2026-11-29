@@ -1,7 +1,9 @@
+import io
 import os
 import re
 import unicodedata
 from pathlib import Path
+from typing import BinaryIO
 import pandas as pd
 import psycopg
 from dotenv import load_dotenv
@@ -129,15 +131,80 @@ def detectar_anio(valor) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def parsear_cuadro_anual_depto(filepath: Path, hoja: str, mapa_deptos: dict[str, str]):
-    """Lee cualquier cuadro anual por departamento del INE y devuelve filas (depto_cod, anio, valor)."""
-    df = pd.read_excel(filepath, sheet_name=hoja, header=None)
+FuenteExcel = Path | str | bytes | BinaryIO
 
-    # 1. Detectar dinámicamente la fila de encabezados (la que tenga >= 3 años)
+
+def _leer_hoja_excel(
+    fuente: FuenteExcel,
+    hoja: str,
+    nombre_archivo: str | None = None,
+) -> tuple[pd.DataFrame, str]:
+    """Abre un archivo .xlsx desde disco o memoria y lee la hoja solicitada sin encabezado."""
+    if isinstance(fuente, Path):
+        etiqueta = nombre_archivo or fuente.name
+        origen: Path | str | BinaryIO = fuente
+    elif isinstance(fuente, str):
+        etiqueta = nombre_archivo or Path(fuente).name
+        origen = fuente
+    elif isinstance(fuente, bytes):
+        etiqueta = nombre_archivo or "archivo.xlsx"
+        origen = io.BytesIO(fuente)
+    else:
+        etiqueta = nombre_archivo or getattr(fuente, "name", "archivo.xlsx")
+        if hasattr(fuente, "seek"):
+            fuente.seek(0)
+        origen = fuente
+
+    try:
+        with pd.ExcelFile(origen, engine="openpyxl") as xl:
+            hojas_disponibles = list(xl.sheet_names)
+            hoja_buscada = hoja.strip()
+            hoja_resuelta: str | None = None
+
+            if hoja_buscada in hojas_disponibles:
+                hoja_resuelta = hoja_buscada
+            else:
+                hoja_norm = normalizar_texto(hoja_buscada)
+                for candidata in hojas_disponibles:
+                    if normalizar_texto(candidata) == hoja_norm:
+                        hoja_resuelta = candidata
+                        break
+
+            if hoja_resuelta is None:
+                lista_hojas = ", ".join(hojas_disponibles) or "(sin hojas)"
+                raise ValueError(
+                    f"La hoja '{hoja_buscada}' no existe en {etiqueta}. "
+                    f"Hojas disponibles: {lista_hojas}"
+                )
+
+            df = pd.read_excel(xl, sheet_name=hoja_resuelta, header=None)
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError(
+            f"No se pudo leer el archivo Excel '{etiqueta}' como .xlsx válido: {exc}"
+        ) from exc
+
+    return df, etiqueta
+
+
+def parsear_cuadro_anual_depto(
+    filepath: FuenteExcel,
+    hoja: str,
+    mapa_deptos: dict[str, str],
+    nombre_archivo: str | None = None,
+) -> list[tuple[str, int, float]]:
+    """Lee cualquier cuadro anual por departamento del INE y devuelve filas (depto_cod, anio, valor)."""
+    df, etiqueta = _leer_hoja_excel(filepath, hoja, nombre_archivo=nombre_archivo)
+
+    # 1. Detectar dinámicamente la fila de encabezados (preferencia >= 3 años; fallback >= 2)
     header_idx = None
-    cols_anios = {}
+    cols_anios: dict[int, int] = {}
+    fallback_header_idx = None
+    fallback_cols_anios: dict[int, int] = {}
+
     for idx, row in df.iterrows():
-        anios_en_fila = {}
+        anios_en_fila: dict[int, int] = {}
         for col_i, val in enumerate(row):
             anio = detectar_anio(val)
             if anio:
@@ -146,23 +213,44 @@ def parsear_cuadro_anual_depto(filepath: Path, hoja: str, mapa_deptos: dict[str,
             header_idx = idx
             cols_anios = anios_en_fila
             break
+        if len(anios_en_fila) >= 2 and fallback_header_idx is None:
+            fallback_header_idx = idx
+            fallback_cols_anios = anios_en_fila
+
+    if header_idx is None and fallback_header_idx is not None:
+        header_idx = fallback_header_idx
+        cols_anios = fallback_cols_anios
 
     if header_idx is None:
-        raise ValueError(f"No se encontró fila de años en {filepath.name} [{hoja}]")
+        raise ValueError(f"No se encontró fila de años en {etiqueta} [{hoja}]")
 
-    # 2. Detectar qué columna contiene los nombres de departamentos (buscando 'guatemala')
+    # 2. Detectar qué columna contiene los nombres de departamentos (buscando 'guatemala' o coincidencias oficiales)
     col_depto = None
     for col_i in range(df.shape[1]):
-        muestra = df.iloc[header_idx + 1 : header_idx + 10, col_i].dropna().astype(str)
+        muestra = df.iloc[header_idx + 1 : header_idx + 15, col_i].dropna().astype(str)
         if any(normalizar_texto(v) == "guatemala" for v in muestra):
             col_depto = col_i
             break
 
     if col_depto is None:
-        raise ValueError(f"No se encontró columna de departamentos en {filepath.name} [{hoja}]")
+        mejor_col = None
+        mejor_coincidencias = 0
+        for col_i in range(df.shape[1]):
+            valores_col = df.iloc[header_idx + 1 :, col_i].dropna().astype(str)
+            coincidencias = sum(
+                1 for v in valores_col if normalizar_texto(v) in mapa_deptos
+            )
+            if coincidencias > mejor_coincidencias:
+                mejor_coincidencias = coincidencias
+                mejor_col = col_i
+        if mejor_col is not None and mejor_coincidencias >= 2:
+            col_depto = mejor_col
+
+    if col_depto is None:
+        raise ValueError(f"No se encontró columna de departamentos en {etiqueta} [{hoja}]")
 
     # 3. Extraer datos limpios (ignorando totales, república y notas al pie)
-    registros = []
+    registros: list[tuple[str, int, float]] = []
     for idx in range(header_idx + 1, len(df)):
         raw_depto = df.iloc[idx, col_depto]
         if pd.isna(raw_depto):
@@ -181,6 +269,21 @@ def parsear_cuadro_anual_depto(filepath: Path, hoja: str, mapa_deptos: dict[str,
     return registros
 
 
+def parsear_cuadro_excel_en_memoria(
+    archivo: FuenteExcel,
+    hoja: str,
+    mapa_deptos: dict[str, str],
+    nombre_archivo: str = "archivo.xlsx",
+) -> list[tuple[str, int, float]]:
+    """Función reutilizable para parsear cuadros anuales del INE desde memoria o ruta temporal."""
+    return parsear_cuadro_anual_depto(
+        archivo,
+        hoja=hoja,
+        mapa_deptos=mapa_deptos,
+        nombre_archivo=nombre_archivo,
+    )
+
+
 def _valor_numerico_o_cero(val) -> float:
     """Convierte celda del INE a float; guiones '-' o NaN representan 0 según nota técnica."""
     if pd.isna(val):
@@ -193,14 +296,17 @@ def _valor_numerico_o_cero(val) -> float:
 
 
 def parsear_cuadro_asistencia_partos(
-    filepath: Path, hoja: str, mapa_deptos: dict[str, str]
+    filepath: FuenteExcel,
+    hoja: str,
+    mapa_deptos: dict[str, str],
+    nombre_archivo: str | None = None,
 ) -> list[tuple[str, int, float]]:
     """Extrae totales departamentales del Cuadro 17 y calcula % de partos sin asistencia médica.
 
     Considera sin asistencia médica los nacimientos atendidos por:
     comadrona + empírica + ninguna, respecto al total departamental del año del cuadro.
     """
-    df = pd.read_excel(filepath, sheet_name=hoja, header=None)
+    df, etiqueta = _leer_hoja_excel(filepath, hoja, nombre_archivo=nombre_archivo)
 
     # 1. Detectar dinámicamente la fila de encabezado real
     header_idx = None
@@ -233,7 +339,7 @@ def parsear_cuadro_asistencia_partos(
 
     if header_idx is None:
         raise ValueError(
-            f"No se encontró la fila de encabezados de asistencia en {filepath.name} [{hoja}]"
+            f"No se encontró la fila de encabezados de asistencia en {etiqueta} [{hoja}]"
         )
 
     # 2. Detectar dinámicamente el año del cuadro en las filas de carátula previas al encabezado
@@ -261,7 +367,7 @@ def parsear_cuadro_asistencia_partos(
                 break
 
     if anio_cuadro is None:
-        raise ValueError(f"No se pudo detectar el año del cuadro en {filepath.name} [{hoja}]")
+        raise ValueError(f"No se pudo detectar el año del cuadro en {etiqueta} [{hoja}]")
 
     # 3. Extraer únicamente totales departamentales ('Todos los municipios') por departamento oficial
     registros: list[tuple[str, int, float]] = []
@@ -297,7 +403,7 @@ def parsear_cuadro_asistencia_partos(
 
     if not registros:
         raise ValueError(
-            f"No se extrajeron totales departamentales válidos en {filepath.name} [{hoja}]"
+            f"No se extrajeron totales departamentales válidos en {etiqueta} [{hoja}]"
         )
 
     return registros

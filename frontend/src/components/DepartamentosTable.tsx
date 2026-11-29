@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, Download } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
   ANIO_BASE_COMPARACION,
@@ -7,6 +7,7 @@ import {
   formatearVariacion,
   type IndicadorMeta,
 } from '../config/indicadores'
+import { descargarCsv } from '../utils/csv'
 
 export interface FilaDepartamento {
   depto_cod: string
@@ -98,6 +99,51 @@ export function DepartamentosTable({
   const totalColumnas =
     3 + (meta.agregacion === 'sum' ? 1 : 0) + (mostrarVariacion ? 1 : 0)
 
+  const handleExportarCsv = () => {
+    if (filasOrdenadas.length === 0) return
+
+    const encabezados: string[] = [
+      'Código',
+      'Departamento',
+      `Valor ${anio} (${meta.unidadCorta})`,
+    ]
+    if (meta.agregacion === 'sum') {
+      encabezados.push('Participación (%)')
+    }
+    if (mostrarVariacion) {
+      encabezados.push(`Var. vs ${anioBaseComparacion} (%)`)
+    }
+
+    const datosCsv = filasOrdenadas.map((fila) => {
+      const celdas: Array<string | number> = [
+        fila.depto_cod,
+        fila.departamento,
+        fila.valor !== null ? Number(fila.valor.toFixed(meta.decimales)) : '',
+      ]
+      if (meta.agregacion === 'sum') {
+        celdas.push(
+          fila.participacionNacional !== null
+            ? Number(fila.participacionNacional.toFixed(1))
+            : '',
+        )
+      }
+      if (mostrarVariacion) {
+        if (anio === anioBaseComparacion) {
+          celdas.push(0)
+        } else {
+          celdas.push(
+            fila.variacionVsBase !== null
+              ? Number(fila.variacionVsBase.toFixed(1))
+              : '',
+          )
+        }
+      }
+      return celdas
+    })
+
+    descargarCsv(`ine_${meta.codigo}_${anio}.csv`, encabezados, datosCsv)
+  }
+
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
@@ -109,9 +155,20 @@ export function DepartamentosTable({
             {meta.nombre} en {anio}. Haz clic en un departamento para visualizar su evolución histórica.
           </p>
         </div>
-        <span className="rounded-full border border-slate-200 bg-[#F4F6F8] px-2.5 py-0.5 text-xs font-medium text-[#475569] tabular-nums">
-          {filasOrdenadas.length} {filasOrdenadas.length === 1 ? 'registro' : 'registros'}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="rounded-full border border-slate-200 bg-[#F4F6F8] px-2.5 py-0.5 text-xs font-medium text-[#475569] tabular-nums">
+            {filasOrdenadas.length} {filasOrdenadas.length === 1 ? 'registro' : 'registros'}
+          </span>
+          <button
+            type="button"
+            onClick={handleExportarCsv}
+            disabled={cargando || filasOrdenadas.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-[#003876] transition-colors hover:border-[#007BFF] hover:bg-[#F4F6F8] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Download className="h-3.5 w-3.5 text-[#475569]" aria-hidden="true" />
+            <span>Exportar CSV</span>
+          </button>
+        </div>
       </div>
 
       <div className="overflow-x-auto">

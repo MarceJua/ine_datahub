@@ -75,3 +75,72 @@ class AskResponse(BaseModel):
     sql_generado: str
     resultados: list[dict[str, Any]]
     fuente_oficial: str
+
+
+class AdminLoginRequest(BaseModel):
+    """Credenciales para autenticación administrativa de ingesta."""
+
+    usuario: str = Field(..., min_length=1, max_length=120)
+    password: str = Field(..., min_length=1, max_length=256)
+
+    @field_validator("usuario")
+    @classmethod
+    def validar_usuario_no_vacio(cls, value: str) -> str:
+        limpio = value.strip()
+        if not limpio:
+            raise ValueError("El usuario no puede estar vacío.")
+        return limpio
+
+
+class AdminLoginResponse(BaseModel):
+    """Respuesta de inicio de sesión administrativo con token Bearer firmado."""
+
+    access_token: str
+    token_type: str = Field(default="bearer")
+    usuario: str
+    expires_in: int = Field(..., description="Vigencia del token en segundos.")
+
+
+class IngestaMuestraRow(BaseModel):
+    """Fila de muestra devuelta en la vista previa (dry-run) de ingesta."""
+
+    depto_cod: str
+    departamento: str
+    anio: int
+    valor: float
+    unidad: str
+
+
+class IngestaPreviewResponse(BaseModel):
+    """Resultado de validación en memoria (dry-run) sin escritura en PostgreSQL."""
+
+    archivo_nombre: str
+    hoja: str
+    indicador: str
+    dominio: str
+    unidad: str
+    nombre_legible_fuente: str
+    anios_detectados: list[int]
+    departamentos_reconocidos: int
+    departamentos_totales: int = 22
+    departamentos_faltantes: list[str]
+    total_filas_validas: int
+    muestra: list[IngestaMuestraRow]
+    advertencias: list[str]
+
+
+class IngestaConfirmResponse(BaseModel):
+    """Resumen de la carga idempotente ejecutada mediante el rol `ine_admin`."""
+
+    status: str = Field(default="ok")
+    fuente_id: int
+    indicador: str
+    dominio: str
+    archivo_origen: str
+    cuadro: str
+    anios_cargados: list[int]
+    departamentos_reconocidos: int
+    filas_procesadas: int
+    filas_insertadas: int
+    filas_actualizadas: int
+    advertencias: list[str]

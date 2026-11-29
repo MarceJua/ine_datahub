@@ -1,6 +1,6 @@
-import { BarChart3, Sparkles } from 'lucide-react'
+import { BarChart3, Shield, Sparkles } from 'lucide-react'
 
-export type VistaActiva = 'explorador' | 'consultor'
+export type VistaActiva = 'explorador' | 'consultor' | 'admin'
 export type EstadoConexion = 'verificando' | 'conectado' | 'desconectado'
 
 interface NavbarProps {
@@ -42,12 +42,27 @@ export function Navbar({
             </div>
           </div>
 
-          {/* Indicador compacto en móvil */}
-          <StatusPill estado={estadoConexion} className="lg:hidden" />
+          {/* Indicador compacto y acceso admin en móvil */}
+          <div className="flex items-center gap-2 lg:hidden">
+            <button
+              type="button"
+              onClick={() => onCambiarVista('admin')}
+              aria-current={vistaActiva === 'admin' ? 'page' : undefined}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                vistaActiva === 'admin'
+                  ? 'border-[#003876] bg-[#003876] text-white'
+                  : 'border-slate-200 bg-white text-[#475569] hover:border-[#007BFF] hover:text-[#003876]'
+              }`}
+            >
+              <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Admin</span>
+            </button>
+            <StatusPill estado={estadoConexion} />
+          </div>
         </div>
 
         {/* Navegación principal entre vistas */}
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center justify-between gap-3">
           <nav
             aria-label="Vistas principales"
             className="inline-flex w-full rounded-lg border border-slate-200 bg-[#F4F6F8] p-1 sm:w-auto"
@@ -81,7 +96,22 @@ export function Navbar({
             </button>
           </nav>
 
-          <StatusPill estado={estadoConexion} className="hidden lg:inline-flex" />
+          <div className="hidden items-center gap-2.5 lg:flex">
+            <button
+              type="button"
+              onClick={() => onCambiarVista('admin')}
+              aria-current={vistaActiva === 'admin' ? 'page' : undefined}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                vistaActiva === 'admin'
+                  ? 'border-[#003876] bg-[#003876] text-white'
+                  : 'border-slate-200 bg-white text-[#475569] hover:border-[#007BFF] hover:text-[#003876]'
+              }`}
+            >
+              <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Admin</span>
+            </button>
+            <StatusPill estado={estadoConexion} />
+          </div>
         </div>
       </div>
     </header>

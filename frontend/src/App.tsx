@@ -5,6 +5,7 @@ import {
   type EstadoConexion,
   type VistaActiva,
 } from './components/Navbar'
+import { AdminIngesta } from './views/AdminIngesta'
 import { ConsultorIA } from './views/ConsultorIA'
 import { ExploradorTerritorial } from './views/ExploradorTerritorial'
 
@@ -43,8 +44,10 @@ export function App() {
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
         {vistaActiva === 'explorador' ? (
           <ExploradorTerritorial />
-        ) : (
+        ) : vistaActiva === 'consultor' ? (
           <ConsultorIA />
+        ) : (
+          <AdminIngesta />
         )}
       </main>
 

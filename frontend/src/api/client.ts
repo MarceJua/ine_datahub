@@ -66,6 +66,72 @@ export interface IndicadoresQueryParams {
   anio?: number
 }
 
+/** Credenciales para POST /api/admin/login (AdminLoginRequest). */
+export interface AdminLoginRequest {
+  usuario: string
+  password: string
+}
+
+/** Respuesta de POST /api/admin/login (AdminLoginResponse). */
+export interface AdminLoginResponse {
+  access_token: string
+  token_type: string
+  usuario: string
+  expires_in: number
+}
+
+/** Fila de muestra del dry-run (IngestaMuestraRow). */
+export interface IngestaMuestraRow {
+  depto_cod: string
+  departamento: string
+  anio: number
+  valor: number
+  unidad: string
+}
+
+/** Respuesta de POST /api/admin/ingesta/preview (IngestaPreviewResponse). */
+export interface IngestaPreviewResponse {
+  archivo_nombre: string
+  hoja: string
+  indicador: string
+  dominio: string
+  unidad: string
+  nombre_legible_fuente: string
+  anios_detectados: number[]
+  departamentos_reconocidos: number
+  departamentos_totales: number
+  departamentos_faltantes: string[]
+  total_filas_validas: number
+  muestra: IngestaMuestraRow[]
+  advertencias: string[]
+}
+
+/** Respuesta de POST /api/admin/ingesta/confirm (IngestaConfirmResponse). */
+export interface IngestaConfirmResponse {
+  status: string
+  fuente_id: number
+  indicador: string
+  dominio: string
+  archivo_origen: string
+  cuadro: string
+  anios_cargados: number[]
+  departamentos_reconocidos: number
+  filas_procesadas: number
+  filas_insertadas: number
+  filas_actualizadas: number
+  advertencias: string[]
+}
+
+/** Formulario multipart para preview y confirmación de ingesta admin. */
+export interface IngestaFormPayload {
+  archivo: File
+  hoja: string
+  indicador: string
+  dominio: string
+  unidad: string
+  nombre_legible_fuente: string
+}
+
 interface FastAPIValidationDetail {
   msg?: string
   loc?: Array<string | number>
@@ -124,12 +190,16 @@ async function requestJson<T>(
   const url = `${API_BASE_URL}${path}`
 
   let response: Response
+  const esFormData =
+    typeof FormData !== 'undefined' && init?.body instanceof FormData
   try {
     response = await fetch(url, {
       ...init,
       headers: {
         Accept: 'application/json',
-        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(init?.body && !esFormData
+          ? { 'Content-Type': 'application/json' }
+          : {}),
         ...init?.headers,
       },
     })
@@ -205,6 +275,63 @@ export function askConsultor(
   return requestJson<AskResponse>('/api/ask', {
     method: 'POST',
     body: JSON.stringify(payload),
+    signal,
+  })
+}
+
+/** Inicia sesión administrativa y obtiene un Bearer token firmado. */
+export function adminLogin(
+  usuario: string,
+  password: string,
+  signal?: AbortSignal,
+): Promise<AdminLoginResponse> {
+  const payload: AdminLoginRequest = { usuario: usuario.trim(), password }
+  return requestJson<AdminLoginResponse>('/api/admin/login', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    signal,
+  })
+}
+
+function construirFormDataIngesta(payload: IngestaFormPayload): FormData {
+  const formData = new FormData()
+  formData.append('archivo', payload.archivo)
+  formData.append('hoja', payload.hoja.trim())
+  formData.append('indicador', payload.indicador.trim())
+  formData.append('dominio', payload.dominio.trim())
+  formData.append('unidad', payload.unidad.trim())
+  formData.append('nombre_legible_fuente', payload.nombre_legible_fuente.trim())
+  return formData
+}
+
+/** Ejecuta dry-run en memoria de un archivo .xlsx del INE sin modificar la BD. */
+export function adminIngestaPreview(
+  payload: IngestaFormPayload,
+  token: string,
+  signal?: AbortSignal,
+): Promise<IngestaPreviewResponse> {
+  return requestJson<IngestaPreviewResponse>('/api/admin/ingesta/preview', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    body: construirFormDataIngesta(payload),
+    signal,
+  })
+}
+
+/** Ejecuta carga idempotente (`ON CONFLICT DO UPDATE`) en BD con el rol `ine_admin`. */
+export function adminIngestaConfirm(
+  payload: IngestaFormPayload,
+  token: string,
+  signal?: AbortSignal,
+): Promise<IngestaConfirmResponse> {
+  return requestJson<IngestaConfirmResponse>('/api/admin/ingesta/confirm', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    body: construirFormDataIngesta(payload),
     signal,
   })
 }

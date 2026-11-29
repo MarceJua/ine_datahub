@@ -1,8 +1,11 @@
-"""Módulo de conexión de solo lectura a PostgreSQL para INE-DataHub.
+"""Módulo de conexión a PostgreSQL para INE-DataHub con separación estricta de roles.
 
-Todas las consultas de la API se ejecutan exclusivamente mediante el rol
-restringido `ine_readonly` (con permisos estrictos de SELECT) y en modo de
-transacción de solo lectura como capa adicional de defensa en profundidad.
+- Consultas públicas y consultor IA: ejecutan exclusivamente mediante el rol
+  restringido `ine_readonly` (permisos estrictos de SELECT) y en modo de
+  transacción de solo lectura como capa adicional de defensa en profundidad.
+- Ingesta administrativa (`/api/admin/*`): utiliza el rol `ine_admin`
+  (configurado mediante `POSTGRES_USER` / `POSTGRES_PASSWORD`) únicamente tras
+  autenticación administrativa verificada.
 """
 
 from __future__ import annotations
@@ -46,6 +49,35 @@ def get_readonly_dsn() -> str:
 def get_readonly_connection() -> Iterator[psycopg.Connection[dict[str, Any]]]:
     """Provee una conexión PostgreSQL de solo lectura con filas tipo diccionario."""
     dsn = get_readonly_dsn()
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        yield conn
+
+
+def get_admin_dsn() -> str:
+    """Construye la cadena de conexión administrativa (POSTGRES_USER / POSTGRES_PASSWORD).
+
+    Uso exclusivo de endpoints autenticados `/api/admin/*` para ingesta de datos.
+    """
+    host = os.getenv("POSTGRES_HOST", "localhost")
+    port = os.getenv("POSTGRES_PORT", "5433")
+    dbname = os.getenv("POSTGRES_DB", "ine_datahub")
+    user = os.getenv("POSTGRES_USER", "ine_admin")
+    password = os.getenv("POSTGRES_PASSWORD", "")
+
+    return (
+        f"host={host} "
+        f"port={port} "
+        f"dbname={dbname} "
+        f"user={user} "
+        f"password={password} "
+        f"options='-c statement_timeout=30000'"
+    )
+
+
+@contextmanager
+def get_admin_connection() -> Iterator[psycopg.Connection[dict[str, Any]]]:
+    """Provee una conexión PostgreSQL con rol administrativo (`ine_admin`) para ingesta."""
+    dsn = get_admin_dsn()
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         yield conn
 

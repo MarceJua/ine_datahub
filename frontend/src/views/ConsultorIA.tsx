@@ -6,6 +6,7 @@ import {
   Code2,
   Copy,
   Database,
+  Download,
   Loader2,
   Send,
   ShieldAlert,
@@ -13,6 +14,7 @@ import {
 import { useState, type FormEvent } from 'react'
 import { ApiError, askConsultor, type AskResponse } from '../api/client'
 import { formatearFuenteOficial } from '../config/indicadores'
+import { descargarRegistrosCsv } from '../utils/csv'
 
 const PREGUNTAS_SUGERIDAS: readonly string[] = [
   'Top 5 departamentos por tasa de fallecidos en tránsito en 2025',
@@ -223,6 +225,19 @@ export function ConsultorIA() {
       : [],
   )
 
+  const handleExportarCsv = () => {
+    if (!respuesta || respuesta.resultados.length === 0) return
+    const prefijoPregunta = respuesta.pregunta.slice(0, 48)
+    descargarRegistrosCsv(
+      `ine_consultor_${prefijoPregunta}.csv`,
+      respuesta.resultados,
+      {
+        columnas,
+        formatearEncabezado: formatearEncabezadoColumna,
+      },
+    )
+  }
+
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       {/* Encabezado */}
@@ -388,10 +403,22 @@ export function ConsultorIA() {
                 {respuesta.pregunta}
               </h2>
             </div>
-            <span className="rounded-full bg-[#FFD100] px-2.5 py-0.5 text-xs font-semibold text-[#003876] tabular-nums">
-              {respuesta.resultados.length}{' '}
-              {respuesta.resultados.length === 1 ? 'fila' : 'filas'}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="rounded-full bg-[#FFD100] px-2.5 py-0.5 text-xs font-semibold text-[#003876] tabular-nums">
+                {respuesta.resultados.length}{' '}
+                {respuesta.resultados.length === 1 ? 'fila' : 'filas'}
+              </span>
+              {respuesta.resultados.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleExportarCsv}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-[#003876] transition-colors hover:border-[#007BFF] hover:bg-[#F4F6F8]"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#475569]" aria-hidden="true" />
+                  <span>Exportar CSV</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Tabla de resultados */}

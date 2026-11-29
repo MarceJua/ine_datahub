@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import io
+
+import openpyxl
 import pytest
 from fastapi.testclient import TestClient
 
@@ -239,3 +242,206 @@ def test_validador_sql_permite_select_y_rechaza_escritura() -> None:
 
     with pytest.raises(SQLSecurityError):
         validar_sql_seguro("DROP TABLE dim_departamentos")
+
+
+def _crear_excel_ine_en_memoria(
+    nombre_hoja: str = "Cuadro 1",
+    deptos_filas: list[tuple[str, float, float, float]] | None = None,
+) -> bytes:
+    """Genera un .xlsx en memoria con formato típico del INE (carátula, totales y notas)."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = nombre_hoja
+
+    # Carátula del INE previa a la tabla real
+    ws.append(["Instituto Nacional de Estadística — Guatemala"])
+    ws.append(["Cuadro 1. Indicador de prueba por departamento, serie 2023-2025"])
+    ws.append([])
+    ws.append(["Departamento", 2023, 2024, "2025*"])
+    ws.append(["Todos los departamentos", 9999, 10000, 10500])
+
+    filas = deptos_filas or [
+        ("Guatemala", 1200, 1250, 1300),
+        ("Sacatepéquez", 210, 225, 240),
+        ("Quetzaltenango", 410, 420, 450),
+        ("Petén", 195.5, 205.25, 215.75),
+    ]
+    for fila in filas:
+        ws.append(list(fila))
+
+    ws.append(["Nota: Cifras preliminares para 2025."])
+
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def admin_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """Configura credenciales administrativas determinísticas para pruebas."""
+    creds = {
+        "usuario": "admin_test",
+        "password": "clave_super_segura_2026",
+        "secret": "secreto_hmac_de_pruebas_ine_datahub_2026",
+    }
+    monkeypatch.setenv("ADMIN_USER", creds["usuario"])
+    monkeypatch.setenv("ADMIN_PASSWORD", creds["password"])
+    monkeypatch.setenv("ADMIN_TOKEN_SECRET", creds["secret"])
+    return creds
+
+
+def test_admin_rutas_ingesta_rechazan_401_sin_token_o_token_invalido(
+    client: TestClient,
+    admin_env: dict[str, str],
+) -> None:
+    """Las rutas /api/admin/ingesta/* deben rechazar con 401 si falta token o es inválido."""
+    xlsx_bytes = _crear_excel_ine_en_memoria()
+    data = {
+        "hoja": "Cuadro 1",
+        "indicador": "indicador_prueba",
+        "dominio": "vitales",
+        "unidad": "casos",
+        "nombre_legible_fuente": "Fuente de Prueba INE",
+    }
+
+    for ruta in ("/api/admin/ingesta/preview", "/api/admin/ingesta/confirm"):
+        # Sin encabezado Authorization
+        resp_sin_token = client.post(
+            ruta,
+            data=data,
+            files={
+                "archivo": (
+                    "prueba.xlsx",
+                    xlsx_bytes,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+        assert resp_sin_token.status_code == 401
+
+        # Con token alterado/inválido
+        resp_token_malo = client.post(
+            ruta,
+            headers={"Authorization": "Bearer token.falso.invalido"},
+            data=data,
+            files={
+                "archivo": (
+                    "prueba.xlsx",
+                    xlsx_bytes,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+        assert resp_token_malo.status_code == 401
+
+
+def test_admin_login_valido_e_invalido(
+    client: TestClient,
+    admin_env: dict[str, str],
+) -> None:
+    """Valida POST /api/admin/login con credenciales válidas (200) e inválidas (401)."""
+    resp_invalido = client.post(
+        "/api/admin/login",
+        json={"usuario": admin_env["usuario"], "password": "password_incorrecto"},
+    )
+    assert resp_invalido.status_code == 401
+
+    resp_valido = client.post(
+        "/api/admin/login",
+        json={"usuario": admin_env["usuario"], "password": admin_env["password"]},
+    )
+    assert resp_valido.status_code == 200
+    body = resp_valido.json()
+    assert body["token_type"] == "bearer"
+    assert body["usuario"] == admin_env["usuario"]
+    assert isinstance(body["access_token"], str) and len(body["access_token"].split(".")) == 3
+    assert body["expires_in"] >= 300
+
+
+def test_admin_ingesta_preview_dry_run_y_validaciones(
+    client: TestClient,
+    admin_env: dict[str, str],
+) -> None:
+    """Valida POST /api/admin/ingesta/preview en memoria sin escritura y manejo de errores."""
+    login = client.post(
+        "/api/admin/login",
+        json={"usuario": admin_env["usuario"], "password": admin_env["password"]},
+    )
+    assert login.status_code == 200
+    token = login.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. Vista previa válida (4 departamentos x 3 años = 12 filas; filtra 'Todos los departamentos')
+    xlsx_bytes = _crear_excel_ine_en_memoria(nombre_hoja="Cuadro 1")
+    resp_ok = client.post(
+        "/api/admin/ingesta/preview",
+        headers=headers,
+        data={
+            "hoja": "Cuadro 1",
+            "indicador": "defunciones_prueba_dryrun",
+            "dominio": "vitales",
+            "unidad": "casos",
+            "nombre_legible_fuente": "Estadísticas Vitales — Prueba Dry-Run",
+        },
+        files={
+            "archivo": (
+                "cuadro_prueba.xlsx",
+                xlsx_bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert resp_ok.status_code == 200
+    preview = resp_ok.json()
+    assert preview["anios_detectados"] == [2023, 2024, 2025]
+    assert preview["departamentos_reconocidos"] == 4
+    assert preview["departamentos_totales"] == 22
+    assert preview["total_filas_validas"] == 12
+    assert len(preview["muestra"]) == 5
+    assert len(preview["departamentos_faltantes"]) == 18
+    assert any("Cobertura territorial incompleta" in adv for adv in preview["advertencias"])
+
+    # Verificar que el dry-run NO escribió nada en PostgreSQL
+    verif_bd = client.get(
+        "/api/indicadores",
+        params={"indicador": "defunciones_prueba_dryrun"},
+    )
+    assert verif_bd.status_code == 200
+    assert verif_bd.json() == []
+
+    # 2. Hoja inexistente devuelve 422 con detalle claro
+    resp_hoja_mala = client.post(
+        "/api/admin/ingesta/preview",
+        headers=headers,
+        data={
+            "hoja": "HojaInexistente",
+            "indicador": "defunciones_prueba_dryrun",
+            "dominio": "vitales",
+            "unidad": "casos",
+            "nombre_legible_fuente": "Estadísticas Vitales — Prueba",
+        },
+        files={
+            "archivo": (
+                "cuadro_prueba.xlsx",
+                xlsx_bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert resp_hoja_mala.status_code == 422
+    assert "Cuadro 1" in resp_hoja_mala.json()["detail"]
+
+    # 3. Extensión no .xlsx devuelve 400
+    resp_no_xlsx = client.post(
+        "/api/admin/ingesta/preview",
+        headers=headers,
+        data={
+            "hoja": "Cuadro 1",
+            "indicador": "defunciones_prueba_dryrun",
+            "dominio": "vitales",
+            "unidad": "casos",
+            "nombre_legible_fuente": "Estadísticas Vitales — Prueba",
+        },
+        files={"archivo": ("datos.csv", b"a,b,c\n1,2,3\n", "text/csv")},
+    )
+    assert resp_no_xlsx.status_code == 400

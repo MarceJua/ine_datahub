@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS fact_indicadores_depto (
 
 CREATE INDEX idx_fact_depto_anio ON fact_indicadores_depto(depto_cod, anio);
 CREATE INDEX idx_fact_indicador ON fact_indicadores_depto(indicador);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_fact_indicadores_depto_key
+    ON fact_indicadores_depto(depto_cod, anio, indicador);
 
 -- 4. Rol de solo lectura exclusivo para el Agente Text-to-SQL
 DO $$
