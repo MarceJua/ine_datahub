@@ -275,14 +275,13 @@ La suite valida sin consumir cuota externa del LLM (inyectando `FakeLLMAdapter`)
 
 ## Despliegue en la Nube
 
-> **Estado:** Sección reservada para el despliegue en producción (siguiente fase).
+La plataforma está desplegada en producción con una arquitectura serverless/cloud de costo cero:
 
-| Componente                | Servicio / Plataforma                            | URL en Vivo         | Estado    |
-| :------------------------ | :----------------------------------------------- | :------------------ | :-------- |
-| **Frontend Web (SPA)**    | _Por definir (ej. Vercel / Cloudflare Pages)_    | _Próximamente_      | Pendiente |
-| **Backend API (FastAPI)** | _Por definir (ej. Render / Railway / Cloud Run)_ | _Próximamente_      | Pendiente |
-| **Documentación OpenAPI** | Swagger UI (`/docs`)                             | _Próximamente_      | Pendiente |
-| **Base de Datos**         | PostgreSQL 16 administrado                       | _Interno (privado)_ | Pendiente |
+- **Aplicación Web (Frontend — Vercel):** [https://ine-datahub.vercel.app](https://ine-datahub.vercel.app)
+- **API REST & Swagger Docs (Backend — Render):** [https://ine-datahub-api.onrender.com/docs](https://ine-datahub-api.onrender.com/docs)
+- **Base de Datos (PostgreSQL — Neon):** Instancia serverless en `AWS US East 2` con separación de roles (`ine_readonly` / `neondb_owner`).
+
+> **Nota técnica:** El backend corre en el plan gratuito de Render; si no ha recibido tráfico en los últimos 15 minutos, la primera petición puede tardar ~30–50 segundos en despertar el servicio.
 
 ---
 
