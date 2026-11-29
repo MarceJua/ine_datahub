@@ -36,7 +36,7 @@ def extraer_catalogos(filepath: Path):
 
 def cargar_en_postgres(deptos, munis):
     conn_str = (
-        f"host=localhost port={os.getenv('POSTGRES_PORT', '5433')} "
+        f"host={os.getenv('POSTGRES_HOST', 'localhost')} port={os.getenv('POSTGRES_PORT', '5433')} "
         f"dbname={os.getenv('POSTGRES_DB')} "
         f"user={os.getenv('POSTGRES_USER')} "
         f"password={os.getenv('POSTGRES_PASSWORD')}"
