@@ -28,11 +28,12 @@ import {
 } from '../components/TendenciaHistoricaChart'
 import { TopDepartamentosChart } from '../components/TopDepartamentosChart'
 import {
-  ANIO_BASE_COMPARACION,
   ANIO_POR_DEFECTO,
   ANIOS_DISPONIBLES,
   GRUPOS_INDICADORES,
+  formatearFuenteOficial,
   formatearValor,
+  formatearValorConUnidad,
   formatearVariacion,
   normalizarBusqueda,
   obtenerMetaIndicador,
@@ -68,7 +69,7 @@ export function ExploradorTerritorial() {
     return () => controller.abort()
   }, [reloadToken])
 
-  // Cargar serie completa (2021-2025) del indicador seleccionado
+  // Cargar serie completa disponible del indicador seleccionado
   useEffect(() => {
     const controller = new AbortController()
     setCargando(true)
@@ -97,6 +98,49 @@ export function ExploradorTerritorial() {
     return () => controller.abort()
   }, [indicadorSeleccionado, reloadToken])
 
+  // Años realmente disponibles en la serie cargada para el indicador activo
+  const aniosDisponibles = useMemo(() => {
+    const set = new Set<number>()
+    for (const r of registros) {
+      set.add(r.anio)
+    }
+    return Array.from(set).sort((a, b) => a - b)
+  }, [registros])
+
+  // Sincronizar año seleccionado si el nuevo indicador no tiene datos en el año actual
+  useEffect(() => {
+    if (
+      aniosDisponibles.length > 0 &&
+      !aniosDisponibles.includes(anioSeleccionado)
+    ) {
+      setAnioSeleccionado(aniosDisponibles[aniosDisponibles.length - 1])
+    }
+  }, [aniosDisponibles, anioSeleccionado])
+
+  // Año efectivo inmediato (evita parpadeos vacíos al cambiar a indicadores 2020-2024 o 2025 único)
+  const anioEfectivo = useMemo(() => {
+    if (aniosDisponibles.length === 0) return anioSeleccionado
+    if (aniosDisponibles.includes(anioSeleccionado)) return anioSeleccionado
+    return aniosDisponibles[aniosDisponibles.length - 1]
+  }, [aniosDisponibles, anioSeleccionado])
+
+  // Año base dinámico: primer año de la serie si existen >= 2 años; null en cortes únicos
+  const anioBaseComparacion = useMemo<number | null>(() => {
+    if (aniosDisponibles.length < 2) return null
+    return aniosDisponibles[0]
+  }, [aniosDisponibles])
+
+  const rangoSerie = useMemo(() => {
+    if (aniosDisponibles.length === 0) return '2021–2025'
+    if (aniosDisponibles.length === 1) return `${aniosDisponibles[0]}`
+    return `${aniosDisponibles[0]}–${aniosDisponibles[aniosDisponibles.length - 1]}`
+  }, [aniosDisponibles])
+
+  const aniosSelector = useMemo(
+    () => (aniosDisponibles.length > 0 ? aniosDisponibles : ANIOS_DISPONIBLES),
+    [aniosDisponibles],
+  )
+
   const meta = useMemo(() => {
     const muestra = registros[0]
     return obtenerMetaIndicador(
@@ -107,34 +151,37 @@ export function ExploradorTerritorial() {
   }, [indicadorSeleccionado, registros])
 
   const fuenteOficial = useMemo(() => {
-    const registroAnio = registros.find((r) => r.anio === anioSeleccionado)
-    return (
+    const registroAnio = registros.find((r) => r.anio === anioEfectivo)
+    const cruda =
       registroAnio?.fuente_oficial ||
       registros[0]?.fuente_oficial ||
-      'INE Guatemala — Estadísticas Vitales y Hechos de Tránsito (2021–2025)'
-    )
-  }, [registros, anioSeleccionado])
+      `INE Guatemala (${rangoSerie})`
+    return formatearFuenteOficial(cruda)
+  }, [registros, anioEfectivo, rangoSerie])
 
-  // Registros del año activo y del año base 2021
+  // Registros del año activo y del año base dinámico (si existe serie multi-año)
   const registrosAnio = useMemo(
-    () => registros.filter((r) => r.anio === anioSeleccionado),
-    [registros, anioSeleccionado],
+    () => registros.filter((r) => r.anio === anioEfectivo),
+    [registros, anioEfectivo],
   )
 
-  const registrosBase2021 = useMemo(
-    () => registros.filter((r) => r.anio === ANIO_BASE_COMPARACION),
-    [registros],
+  const registrosBase = useMemo(
+    () =>
+      anioBaseComparacion !== null
+        ? registros.filter((r) => r.anio === anioBaseComparacion)
+        : [],
+    [registros, anioBaseComparacion],
   )
 
-  const mapaBase2021 = useMemo(() => {
+  const mapaBaseComparacion = useMemo(() => {
     const map = new Map<string, number>()
-    for (const r of registrosBase2021) {
+    for (const r of registrosBase) {
       map.set(r.depto_cod, r.valor)
     }
     return map
-  }, [registrosBase2021])
+  }, [registrosBase])
 
-  // Función auxiliar para calcular agregado nacional (suma para casos, promedio para tasas)
+  // Función auxiliar para calcular agregado nacional (suma para casos/atenciones, promedio para tasas/%)
   const calcularAgregado = useCallback(
     (lista: IndicadorOut[]): number | null => {
       if (lista.length === 0) return null
@@ -144,10 +191,10 @@ export function ExploradorTerritorial() {
     [meta.agregacion],
   )
 
-  // KPIs nacionales del año seleccionado
+  // KPIs nacionales del año efectivo
   const kpis = useMemo(() => {
     const agregadoActual = calcularAgregado(registrosAnio)
-    const agregado2021 = calcularAgregado(registrosBase2021)
+    const agregadoBase = calcularAgregado(registrosBase)
 
     let mayorDepto: IndicadorOut | null = null
     for (const item of registrosAnio) {
@@ -159,21 +206,20 @@ export function ExploradorTerritorial() {
     let variacionNacional: number | null = null
     if (
       agregadoActual !== null &&
-      agregado2021 !== null &&
-      agregado2021 !== 0
+      agregadoBase !== null &&
+      agregadoBase !== 0
     ) {
-      variacionNacional =
-        ((agregadoActual - agregado2021) / agregado2021) * 100
+      variacionNacional = ((agregadoActual - agregadoBase) / agregadoBase) * 100
     }
 
     return {
       agregadoActual,
-      agregado2021,
+      agregadoBase,
       mayorDepto,
       variacionNacional,
       departamentosConDatos: registrosAnio.length,
     }
-  }, [registrosAnio, registrosBase2021, calcularAgregado])
+  }, [registrosAnio, registrosBase, calcularAgregado])
 
   // Datos filtrados por buscador de departamento (para tabla y ayuda visual)
   const busquedaNormalizada = normalizarBusqueda(busquedaDepto)
@@ -222,9 +268,9 @@ export function ExploradorTerritorial() {
     return null
   }, [deptoSeleccionado, departamentos, registros])
 
-  // Serie 2021-2025 para TendenciaHistoricaChart
+  // Serie construida estrictamente con los años disponibles del indicador (sin ceros falsos)
   const serieHistorica: PuntoTendencia[] = useMemo(() => {
-    return ANIOS_DISPONIBLES.map((anio) => {
+    return aniosDisponibles.map((anio) => {
       if (deptoSeleccionado) {
         const registro = registros.find(
           (r) => r.anio === anio && r.depto_cod === deptoSeleccionado,
@@ -234,7 +280,7 @@ export function ExploradorTerritorial() {
       const delAnio = registros.filter((r) => r.anio === anio)
       return { anio, valor: calcularAgregado(delAnio) }
     })
-  }, [registros, deptoSeleccionado, calcularAgregado])
+  }, [aniosDisponibles, registros, deptoSeleccionado, calcularAgregado])
 
   // Filas completas para la tabla de 22 departamentos
   const filasTabla: FilaDepartamento[] = useMemo(() => {
@@ -264,11 +310,14 @@ export function ExploradorTerritorial() {
     const filas = catalogoBase.map<FilaDepartamento>((depto) => {
       const regActual = mapaAnio.get(depto.depto_cod)
       const valor = regActual ? regActual.valor : null
-      const valorBase2021 = mapaBase2021.get(depto.depto_cod) ?? null
+      const valorBase =
+        anioBaseComparacion !== null
+          ? mapaBaseComparacion.get(depto.depto_cod) ?? null
+          : null
 
-      let variacionVs2021: number | null = null
-      if (valor !== null && valorBase2021 !== null && valorBase2021 !== 0) {
-        variacionVs2021 = ((valor - valorBase2021) / valorBase2021) * 100
+      let variacionVsBase: number | null = null
+      if (valor !== null && valorBase !== null && valorBase !== 0) {
+        variacionVsBase = ((valor - valorBase) / valorBase) * 100
       }
 
       const participacionNacional =
@@ -280,8 +329,8 @@ export function ExploradorTerritorial() {
         depto_cod: depto.depto_cod,
         departamento: depto.nombre,
         valor,
-        valorBase2021,
-        variacionVs2021,
+        valorBase,
+        variacionVsBase,
         participacionNacional,
       }
     })
@@ -296,7 +345,8 @@ export function ExploradorTerritorial() {
     departamentos,
     registros,
     registrosAnio,
-    mapaBase2021,
+    anioBaseComparacion,
+    mapaBaseComparacion,
     meta.agregacion,
     busquedaNormalizada,
   ])
@@ -304,6 +354,11 @@ export function ExploradorTerritorial() {
   const handleToggleDepto = useCallback((deptoCod: string) => {
     setDeptoSeleccionado((prev) => (prev === deptoCod ? null : deptoCod))
   }, [])
+
+  const formatearKpiValor = (valor: number): string =>
+    meta.unidadCorta === '%'
+      ? `${formatearValor(valor, meta.decimales)}%`
+      : formatearValor(valor, meta.decimales)
 
   const selectorVistaTerritorial = (
     <div
@@ -353,7 +408,10 @@ export function ExploradorTerritorial() {
           </h1>
         </div>
         <p className="text-xs text-[#475569]">
-          Cobertura oficial: 22 departamentos · Serie histórica 2021–2025
+          Cobertura oficial: 22 departamentos ·{' '}
+          {aniosDisponibles.length === 1
+            ? `Corte anual ${rangoSerie}`
+            : `Serie histórica ${rangoSerie}`}
         </p>
       </div>
 
@@ -363,7 +421,7 @@ export function ExploradorTerritorial() {
         className="rounded-xl border border-slate-200 bg-[#F4F6F8] p-4"
       >
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-end">
-          {/* Selector de indicador agrupado por Vitales y Tránsito */}
+          {/* Selector de indicador agrupado por Vitales, Brechas/Salud y Tránsito */}
           <div className="lg:col-span-5">
             <label
               htmlFor="selector-indicador"
@@ -378,7 +436,7 @@ export function ExploradorTerritorial() {
               className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-[#003876] focus:border-[#007BFF] focus:outline-none focus:ring-2 focus:ring-[#007BFF]/20"
             >
               {GRUPOS_INDICADORES.map((grupo) => (
-                <optgroup key={grupo.dominio} label={grupo.etiqueta}>
+                <optgroup key={grupo.id} label={grupo.etiqueta}>
                   {grupo.items.map((item) => (
                     <option key={item.codigo} value={item.codigo}>
                       {item.nombre}
@@ -389,18 +447,25 @@ export function ExploradorTerritorial() {
             </select>
           </div>
 
-          {/* Selector de año 2021 - 2025 */}
+          {/* Selector dinámico de años disponibles del indicador */}
           <div className="lg:col-span-4">
-            <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-[#475569]">
-              Año de análisis
-            </span>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="block text-xs font-semibold uppercase tracking-wider text-[#475569]">
+                Año de análisis
+              </span>
+              {!cargando && aniosDisponibles.length === 1 && (
+                <span className="text-[11px] font-medium text-[#475569]">
+                  Corte único disponible
+                </span>
+              )}
+            </div>
             <div
               role="group"
               aria-label="Selector de año"
               className="inline-flex w-full items-center justify-between gap-1 rounded-lg border border-slate-200 bg-white p-1"
             >
-              {ANIOS_DISPONIBLES.map((anio) => {
-                const activo = anio === anioSeleccionado
+              {aniosSelector.map((anio) => {
+                const activo = anio === anioEfectivo
                 return (
                   <button
                     key={anio}
@@ -490,25 +555,25 @@ export function ExploradorTerritorial() {
         <KpiCard
           etiqueta={
             meta.agregacion === 'sum'
-              ? `Total nacional · ${anioSeleccionado}`
-              : `Promedio departamental · ${anioSeleccionado}`
+              ? `Total nacional · ${anioEfectivo}`
+              : `Promedio departamental · ${anioEfectivo}`
           }
           valor={
             kpis.agregadoActual !== null
-              ? formatearValor(kpis.agregadoActual, meta.decimales)
+              ? formatearKpiValor(kpis.agregadoActual)
               : 'N/D'
           }
           subtitulo={`${meta.unidadEtiqueta} · ${kpis.departamentosConDatos} departamentos con dato`}
-          badge={String(anioSeleccionado)}
+          badge={String(anioEfectivo)}
           badgeDestacado
           cargando={cargando}
         />
 
         <KpiCard
-          etiqueta={`Valor más alto · ${anioSeleccionado}`}
+          etiqueta={`Valor más alto · ${anioEfectivo}`}
           valor={
             kpis.mayorDepto
-              ? formatearValor(kpis.mayorDepto.valor, meta.decimales)
+              ? formatearKpiValor(kpis.mayorDepto.valor)
               : 'N/D'
           }
           subtitulo={
@@ -520,23 +585,33 @@ export function ExploradorTerritorial() {
           cargando={cargando}
         />
 
-        <KpiCard
-          etiqueta={`Variación vs. ${ANIO_BASE_COMPARACION}`}
-          valor={
-            anioSeleccionado === ANIO_BASE_COMPARACION
-              ? '0.0%'
-              : formatearVariacion(kpis.variacionNacional)
-          }
-          subtitulo={
-            anioSeleccionado === ANIO_BASE_COMPARACION
-              ? 'Año base de referencia de la serie 2021–2025'
-              : kpis.agregado2021 !== null
-                ? `Referencia ${ANIO_BASE_COMPARACION}: ${formatearValor(kpis.agregado2021, meta.decimales)} ${meta.unidadCorta}`
-                : `Sin referencia disponible para ${ANIO_BASE_COMPARACION}`
-          }
-          icono={<TrendingUp className="h-4 w-4" />}
-          cargando={cargando}
-        />
+        {anioBaseComparacion !== null ? (
+          <KpiCard
+            etiqueta={`Variación vs. ${anioBaseComparacion}`}
+            valor={
+              anioEfectivo === anioBaseComparacion
+                ? '0.0%'
+                : formatearVariacion(kpis.variacionNacional)
+            }
+            subtitulo={
+              anioEfectivo === anioBaseComparacion
+                ? `Año base de referencia de la serie ${rangoSerie}`
+                : kpis.agregadoBase !== null
+                  ? `Referencia ${anioBaseComparacion}: ${formatearValorConUnidad(kpis.agregadoBase, meta)}`
+                  : `Sin referencia disponible para ${anioBaseComparacion}`
+            }
+            icono={<TrendingUp className="h-4 w-4" />}
+            cargando={cargando}
+          />
+        ) : (
+          <KpiCard
+            etiqueta="Cobertura temporal"
+            valor="Corte único"
+            subtitulo={`Cuadro oficial disponible únicamente para ${anioEfectivo}`}
+            icono={<TrendingUp className="h-4 w-4" />}
+            cargando={cargando}
+          />
+        )}
       </section>
 
       {/* Grid de 12 columnas para gráficas principales */}
@@ -545,9 +620,11 @@ export function ExploradorTerritorial() {
           {vistaTerritorial === 'mapa' ? (
             <MapaGuatemala
               datos={registrosAnio}
-              mapaBase2021={mapaBase2021}
+              mapaBaseComparacion={mapaBaseComparacion}
+              anioBaseComparacion={anioBaseComparacion}
+              rangoSerie={rangoSerie}
               meta={meta}
-              anio={anioSeleccionado}
+              anio={anioEfectivo}
               deptoSeleccionado={deptoSeleccionado}
               onSeleccionarDepto={handleToggleDepto}
               onRestablecerNacional={() => setDeptoSeleccionado(null)}
@@ -564,7 +641,7 @@ export function ExploradorTerritorial() {
                   : registrosAnio
               }
               meta={meta}
-              anio={anioSeleccionado}
+              anio={anioEfectivo}
               deptoSeleccionado={deptoSeleccionado}
               onSeleccionarDepto={handleToggleDepto}
               fuenteOficial={fuenteOficial}
@@ -578,7 +655,8 @@ export function ExploradorTerritorial() {
           <TendenciaHistoricaChart
             serie={serieHistorica}
             meta={meta}
-            anioActivo={anioSeleccionado}
+            anioActivo={anioEfectivo}
+            valorNacionalReferencia={kpis.agregadoActual}
             deptoActivo={deptoActivoInfo}
             onRestablecerNacional={() => setDeptoSeleccionado(null)}
             fuenteOficial={fuenteOficial}
@@ -591,7 +669,8 @@ export function ExploradorTerritorial() {
       <DepartamentosTable
         filas={filasTabla}
         meta={meta}
-        anio={anioSeleccionado}
+        anio={anioEfectivo}
+        anioBaseComparacion={anioBaseComparacion}
         deptoSeleccionado={deptoSeleccionado}
         onSeleccionarDepto={handleToggleDepto}
         fuenteOficial={fuenteOficial}

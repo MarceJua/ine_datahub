@@ -12,7 +12,8 @@ import {
 import type { IndicadorOut } from '../api/client'
 import {
   formatearEjeCompacto,
-  formatearValor,
+  formatearFuenteOficial,
+  formatearValorConUnidad,
   type IndicadorMeta,
 } from '../config/indicadores'
 
@@ -134,8 +135,7 @@ export function TopDepartamentosChart({
                       <p className="mt-1 text-[#475569]">
                         Valor ({anio}):{' '}
                         <span className="font-bold text-[#003876] tabular-nums">
-                          {formatearValor(punto.valor, meta.decimales)}{' '}
-                          {meta.unidadCorta}
+                          {formatearValorConUnidad(punto.valor, meta)}
                         </span>
                       </p>
                     </div>
@@ -171,7 +171,7 @@ export function TopDepartamentosChart({
       </div>
 
       <footer className="mt-4 border-t border-slate-100 pt-3 text-[11px] text-[#475569]">
-        Fuente oficial: {fuenteOficial || 'INE Guatemala (2021–2025)'}
+        Fuente oficial: {formatearFuenteOficial(fuenteOficial)}
       </footer>
     </section>
   )

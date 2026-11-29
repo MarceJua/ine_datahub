@@ -5,7 +5,9 @@ import { useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'reac
 import type { IndicadorOut } from '../api/client'
 import {
   ANIO_BASE_COMPARACION,
+  formatearFuenteOficial,
   formatearValor,
+  formatearValorConUnidad,
   formatearVariacion,
   normalizarBusqueda,
   type IndicadorMeta,
@@ -24,7 +26,9 @@ type GuatemalaGeoCollection = FeatureCollection<Geometry, DeptoGeoProperties>
 
 export interface MapaGuatemalaProps {
   datos: IndicadorOut[]
-  mapaBase2021: Map<string, number>
+  mapaBaseComparacion: Map<string, number>
+  anioBaseComparacion?: number | null
+  rangoSerie?: string
   meta: IndicadorMeta
   anio: number
   deptoSeleccionado: string | null
@@ -122,7 +126,9 @@ function resolverCodigoDepto(props: DeptoGeoProperties | null | undefined): stri
 
 export function MapaGuatemala({
   datos,
-  mapaBase2021,
+  mapaBaseComparacion,
+  anioBaseComparacion = ANIO_BASE_COMPARACION,
+  rangoSerie,
   meta,
   anio,
   deptoSeleccionado,
@@ -231,11 +237,14 @@ export function MapaGuatemala({
     if (!tooltip) return null
     const reg = mapaRegistros.get(tooltip.deptoCod) ?? null
     const valor = reg ? reg.valor : null
-    const valor2021 = mapaBase2021.get(tooltip.deptoCod) ?? null
+    const valorBase =
+      anioBaseComparacion !== null
+        ? mapaBaseComparacion.get(tooltip.deptoCod) ?? null
+        : null
 
-    let variacionVs2021: number | null = null
-    if (valor !== null && valor2021 !== null && valor2021 !== 0) {
-      variacionVs2021 = ((valor - valor2021) / valor2021) * 100
+    let variacionVsBase: number | null = null
+    if (valor !== null && valorBase !== null && valorBase !== 0) {
+      variacionVsBase = ((valor - valorBase) / valorBase) * 100
     }
 
     const estaSeleccionado = deptoSeleccionado === tooltip.deptoCod
@@ -245,12 +254,18 @@ export function MapaGuatemala({
     return {
       ...tooltip,
       valor,
-      variacionVs2021,
+      variacionVsBase,
       estaSeleccionado,
       abrirIzquierda,
       abrirArriba,
     }
-  }, [tooltip, mapaRegistros, mapaBase2021, deptoSeleccionado])
+  }, [
+    tooltip,
+    mapaRegistros,
+    mapaBaseComparacion,
+    anioBaseComparacion,
+    deptoSeleccionado,
+  ])
 
   return (
     <section className="flex h-full flex-col justify-between rounded-xl border border-slate-200 bg-white p-5">
@@ -266,7 +281,10 @@ export function MapaGuatemala({
             </span>
           </div>
           <p className="mt-0.5 text-xs text-[#475569]">
-            {meta.nombre} ({meta.unidadEtiqueta}). Haz clic en un departamento para explorar su tendencia.
+            {meta.nombre} ({meta.unidadEtiqueta}).{' '}
+            {anioBaseComparacion !== null
+              ? 'Haz clic en un departamento para explorar su tendencia.'
+              : 'Haz clic en un departamento para comparar su valor frente al promedio nacional.'}
           </p>
         </div>
 
@@ -317,7 +335,7 @@ export function MapaGuatemala({
                 const reg = mapaRegistros.get(item.deptoCod)
                 const nombreOficial = reg?.departamento || item.nombre
                 const valorTexto = reg
-                  ? `${formatearValor(reg.valor, meta.decimales)} ${meta.unidadCorta}`
+                  ? formatearValorConUnidad(reg.valor, meta)
                   : 'Sin dato'
 
                 return (
@@ -442,27 +460,31 @@ export function MapaGuatemala({
                 <span className="text-[#475569]">Valor {anio}</span>
                 <span className="font-bold text-[#003876] tabular-nums">
                   {infoTooltip.valor !== null
-                    ? `${formatearValor(infoTooltip.valor, meta.decimales)} ${meta.unidadCorta}`
+                    ? formatearValorConUnidad(infoTooltip.valor, meta)
                     : 'N/D'}
                 </span>
               </div>
 
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-[#475569]">
-                  Var. vs. {ANIO_BASE_COMPARACION}
-                </span>
-                <span className="font-semibold text-[#003876] tabular-nums">
-                  {anio === ANIO_BASE_COMPARACION
-                    ? 'Año base'
-                    : formatearVariacion(infoTooltip.variacionVs2021)}
-                </span>
-              </div>
+              {anioBaseComparacion !== null && (
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-[#475569]">
+                    Var. vs. {anioBaseComparacion}
+                  </span>
+                  <span className="font-semibold text-[#003876] tabular-nums">
+                    {anio === anioBaseComparacion
+                      ? 'Año base'
+                      : formatearVariacion(infoTooltip.variacionVsBase)}
+                  </span>
+                </div>
+              )}
             </div>
 
             <p className="mt-1.5 text-[10px] text-[#475569]">
               {infoTooltip.estaSeleccionado
                 ? 'Seleccionado · clic para volver a Nacional'
-                : 'Clic para ver serie histórica 2021–2025'}
+                : anioBaseComparacion !== null
+                  ? `Clic para ver serie histórica ${rangoSerie || ''}`.trim()
+                  : `Clic para comparar corte ${anio}`}
             </p>
           </div>
         )}
@@ -486,7 +508,7 @@ export function MapaGuatemala({
           />
           <span className="text-[11px] font-semibold text-[#003876] tabular-nums">
             {maxValor !== null
-              ? `${formatearValor(maxValor, meta.decimales)} ${meta.unidadCorta}`
+              ? formatearValorConUnidad(maxValor, meta)
               : 'Sin datos'}
           </span>
         </div>
@@ -503,7 +525,7 @@ export function MapaGuatemala({
       </div>
 
       <footer className="mt-3 border-t border-slate-100 pt-3 text-[11px] text-[#475569]">
-        Fuente oficial: {fuenteOficial || 'INE Guatemala (2021–2025)'}
+        Fuente oficial: {formatearFuenteOficial(fuenteOficial)}
       </footer>
     </section>
   )

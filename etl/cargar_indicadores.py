@@ -10,7 +10,7 @@ load_dotenv()
 
 DATA_DIR = Path("data/raw")
 
-# Configuración declarativa de cuadros a ingestar (2021-2025)
+# Configuración declarativa de cuadros a ingestar (Vitales, Brechas/Salud y Tránsito)
 FUENTES_CONFIG = [
     {
         "dominio": "vitales",
@@ -18,6 +18,7 @@ FUENTES_CONFIG = [
         "hoja": "Cuadro 1",
         "indicador": "defunciones_total",
         "unidad": "casos",
+        "parser": "anual_depto",
     },
     {
         "dominio": "vitales",
@@ -25,6 +26,47 @@ FUENTES_CONFIG = [
         "hoja": "Cuadro 1",
         "indicador": "defunciones_fetales_total",
         "unidad": "casos",
+        "parser": "anual_depto",
+    },
+    {
+        "dominio": "vitales",
+        "archivo": "2026110585529wPw6dQEoCgwde3Fqu1TkGLde6xlvLX9J.xlsx",
+        "hoja": "Cuadro 1",
+        "indicador": "nacimientos_total",
+        "unidad": "casos",
+        "parser": "anual_depto",
+    },
+    {
+        "dominio": "vitales",
+        "archivo": "2026110585529wPw6dQEoCgwde3Fqu1TkGLde6xlvLX9J.xlsx",
+        "hoja": "Tasa bruta de natalidad",
+        "indicador": "tasa_natalidad",
+        "unidad": "tasa_1k",
+        "parser": "anual_depto",
+    },
+    {
+        "dominio": "brechas_salud",
+        "archivo": "2026110585529wPw6dQEoCgwde3Fqu1TkGLde6xlvLX9J.xlsx",
+        "hoja": "Cuadro 17",
+        "indicador": "pct_partos_sin_asistencia_medica",
+        "unidad": "%",
+        "parser": "asistencia_partos",
+    },
+    {
+        "dominio": "salud_privada",
+        "archivo": "20250828162900PKdhtXMmr18n2L9K88eMlGn7CcctT9Rw.xlsx",
+        "hoja": "Cuadro 1",
+        "indicador": "atenciones_hosp_externas",
+        "unidad": "atenciones",
+        "parser": "anual_depto",
+    },
+    {
+        "dominio": "salud_privada",
+        "archivo": "20250828162952iZwkJLBrcyCmachhwmugKt4pf6cK8kRg.xlsx",
+        "hoja": "Cuadro 1",
+        "indicador": "atenciones_hosp_internas",
+        "unidad": "atenciones",
+        "parser": "anual_depto",
     },
     {
         "dominio": "transito",
@@ -32,6 +74,7 @@ FUENTES_CONFIG = [
         "hoja": "C1",
         "indicador": "accidentes_transito_total",
         "unidad": "casos",
+        "parser": "anual_depto",
     },
     {
         "dominio": "transito",
@@ -39,6 +82,7 @@ FUENTES_CONFIG = [
         "hoja": "C8",
         "indicador": "victimas_transito_total",
         "unidad": "casos",
+        "parser": "anual_depto",
     },
     {
         "dominio": "transito",
@@ -46,6 +90,7 @@ FUENTES_CONFIG = [
         "hoja": "C9",
         "indicador": "lesionados_transito_total",
         "unidad": "casos",
+        "parser": "anual_depto",
     },
     {
         "dominio": "transito",
@@ -53,6 +98,7 @@ FUENTES_CONFIG = [
         "hoja": "C11",
         "indicador": "fallecidos_transito_total",
         "unidad": "casos",
+        "parser": "anual_depto",
     },
     {
         "dominio": "transito",
@@ -60,6 +106,7 @@ FUENTES_CONFIG = [
         "hoja": "C15",
         "indicador": "tasa_fallecidos_transito_100k",
         "unidad": "tasa_100k",
+        "parser": "anual_depto",
     },
 ]
 
@@ -134,6 +181,128 @@ def parsear_cuadro_anual_depto(filepath: Path, hoja: str, mapa_deptos: dict[str,
     return registros
 
 
+def _valor_numerico_o_cero(val) -> float:
+    """Convierte celda del INE a float; guiones '-' o NaN representan 0 según nota técnica."""
+    if pd.isna(val):
+        return 0.0
+    texto = str(val).strip()
+    if texto in {"", "-", "—", "–"}:
+        return 0.0
+    num = pd.to_numeric(val, errors="coerce")
+    return 0.0 if pd.isna(num) else float(num)
+
+
+def parsear_cuadro_asistencia_partos(
+    filepath: Path, hoja: str, mapa_deptos: dict[str, str]
+) -> list[tuple[str, int, float]]:
+    """Extrae totales departamentales del Cuadro 17 y calcula % de partos sin asistencia médica.
+
+    Considera sin asistencia médica los nacimientos atendidos por:
+    comadrona + empírica + ninguna, respecto al total departamental del año del cuadro.
+    """
+    df = pd.read_excel(filepath, sheet_name=hoja, header=None)
+
+    # 1. Detectar dinámicamente la fila de encabezado real
+    header_idx = None
+    col_map: dict[str, int] = {}
+    for idx, row in df.iterrows():
+        celdas = {
+            col_i: normalizar_texto(val)
+            for col_i, val in enumerate(row)
+            if pd.notna(val)
+        }
+        valores = set(celdas.values())
+        if {"total", "comadrona", "empirica", "ninguna"}.issubset(valores):
+            col_depto = next(
+                (i for i, v in celdas.items() if "departamento" in v), None
+            )
+            col_muni = next(
+                (i for i, v in celdas.items() if "municipio" in v), None
+            )
+            if col_depto is not None and col_muni is not None:
+                header_idx = idx
+                col_map = {
+                    "depto": col_depto,
+                    "muni": col_muni,
+                    "total": next(i for i, v in celdas.items() if v == "total"),
+                    "comadrona": next(i for i, v in celdas.items() if v == "comadrona"),
+                    "empirica": next(i for i, v in celdas.items() if v == "empirica"),
+                    "ninguna": next(i for i, v in celdas.items() if v == "ninguna"),
+                }
+                break
+
+    if header_idx is None:
+        raise ValueError(
+            f"No se encontró la fila de encabezados de asistencia en {filepath.name} [{hoja}]"
+        )
+
+    # 2. Detectar dinámicamente el año del cuadro en las filas de carátula previas al encabezado
+    anio_cuadro = None
+    for idx in range(header_idx):
+        for val in df.iloc[idx]:
+            if pd.isna(val):
+                continue
+            texto = normalizar_texto(val)
+            m_anio = re.search(r"\bano\s+(20[1-3]\d)\b", texto)
+            if m_anio:
+                anio_cuadro = int(m_anio.group(1))
+                break
+        if anio_cuadro is not None:
+            break
+
+    if anio_cuadro is None:
+        for idx in range(header_idx):
+            for val in df.iloc[idx]:
+                anio = detectar_anio(val)
+                if anio is not None:
+                    anio_cuadro = anio
+                    break
+            if anio_cuadro is not None:
+                break
+
+    if anio_cuadro is None:
+        raise ValueError(f"No se pudo detectar el año del cuadro en {filepath.name} [{hoja}]")
+
+    # 3. Extraer únicamente totales departamentales ('Todos los municipios') por departamento oficial
+    registros: list[tuple[str, int, float]] = []
+    deptos_vistos: set[str] = set()
+    for idx in range(header_idx + 1, len(df)):
+        raw_depto = df.iloc[idx, col_map["depto"]]
+        raw_muni = df.iloc[idx, col_map["muni"]]
+        if pd.isna(raw_depto) or pd.isna(raw_muni):
+            continue
+
+        depto_norm = normalizar_texto(raw_depto)
+        muni_norm = normalizar_texto(raw_muni)
+        if depto_norm not in mapa_deptos or muni_norm != "todos los municipios":
+            continue
+
+        depto_cod = mapa_deptos[depto_norm]
+        if depto_cod in deptos_vistos:
+            continue
+
+        total = pd.to_numeric(df.iloc[idx, col_map["total"]], errors="coerce")
+        if pd.isna(total) or float(total) <= 0:
+            continue
+
+        comadrona = _valor_numerico_o_cero(df.iloc[idx, col_map["comadrona"]])
+        empirica = _valor_numerico_o_cero(df.iloc[idx, col_map["empirica"]])
+        ninguna = _valor_numerico_o_cero(df.iloc[idx, col_map["ninguna"]])
+
+        pct_sin_asistencia = round(
+            ((comadrona + empirica + ninguna) / float(total)) * 100.0, 2
+        )
+        registros.append((depto_cod, anio_cuadro, pct_sin_asistencia))
+        deptos_vistos.add(depto_cod)
+
+    if not registros:
+        raise ValueError(
+            f"No se extrajeron totales departamentales válidos en {filepath.name} [{hoja}]"
+        )
+
+    return registros
+
+
 def main():
     conn_str = (
         f"host=localhost port={os.getenv('POSTGRES_PORT', '5433')} "
@@ -155,7 +324,15 @@ def main():
                     print(f"⚠️ Archivo no encontrado, saltando: {cfg['archivo']}")
                     continue
 
-                registros = parsear_cuadro_anual_depto(filepath, cfg["hoja"], mapa_deptos)
+                parser_tipo = cfg.get("parser", "anual_depto")
+                if parser_tipo == "asistencia_partos":
+                    registros = parsear_cuadro_asistencia_partos(
+                        filepath, cfg["hoja"], mapa_deptos
+                    )
+                else:
+                    registros = parsear_cuadro_anual_depto(
+                        filepath, cfg["hoja"], mapa_deptos
+                    )
 
                 # Idempotencia: limpiar carga previa del mismo cuadro si existiera
                 cur.execute(

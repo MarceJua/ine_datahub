@@ -121,24 +121,29 @@ Esquema relacional oficial de INE-DataHub (PostgreSQL 16):
 
 3. meta_fuentes:
    - id SERIAL PRIMARY KEY
-   - dominio VARCHAR(50) NOT NULL      -- Ejemplos: 'vitales', 'transito'
+   - dominio VARCHAR(50) NOT NULL      -- Ejemplos: 'vitales', 'brechas_salud', 'salud_privada', 'transito'
    - archivo_origen VARCHAR(255) NOT NULL
-   - cuadro VARCHAR(100) NOT NULL      -- Ejemplos: 'Cuadro 1', 'C1', 'C8', 'C9', 'C11', 'C15'
+   - cuadro VARCHAR(100) NOT NULL      -- Ejemplos: 'Cuadro 1', 'Cuadro 17', 'Tasa bruta de natalidad', 'C1', 'C8', 'C9', 'C11', 'C15'
    - fecha_carga TIMESTAMP
 
 4. fact_indicadores_depto:
    - id SERIAL PRIMARY KEY
    - fuente_id INT REFERENCES meta_fuentes(id)
    - depto_cod VARCHAR(2) REFERENCES dim_departamentos(depto_cod)
-   - anio INT NOT NULL                 -- Años disponibles: 2021 a 2025
+   - anio INT NOT NULL                 -- Años disponibles según indicador (2020-2024 hospitalarias; 2021-2025 vitales/tránsito; 2025 Cuadro 17)
    - indicador VARCHAR(150) NOT NULL   -- Indicadores cargados:
-       * 'defunciones_total' (unidad: 'casos')
-       * 'defunciones_fetales_total' (unidad: 'casos')
-       * 'accidentes_transito_total' (unidad: 'casos')
-       * 'victimas_transito_total' (unidad: 'casos')
-       * 'lesionados_transito_total' (unidad: 'casos')
-       * 'fallecidos_transito_total' (unidad: 'casos')
-       * 'tasa_fallecidos_transito_100k' (unidad: 'tasa_100k')
+       * 'defunciones_total' (unidad: 'casos', 2021-2025)
+       * 'defunciones_fetales_total' (unidad: 'casos', 2021-2025)
+       * 'nacimientos_total' (unidad: 'casos', 2021-2025)
+       * 'tasa_natalidad' (unidad: 'tasa_1k', 2021-2025)
+       * 'pct_partos_sin_asistencia_medica' (unidad: '%', 2025)
+       * 'atenciones_hosp_externas' (unidad: 'atenciones', 2020-2024)
+       * 'atenciones_hosp_internas' (unidad: 'atenciones', 2020-2024)
+       * 'accidentes_transito_total' (unidad: 'casos', 2021-2025)
+       * 'victimas_transito_total' (unidad: 'casos', 2021-2025)
+       * 'lesionados_transito_total' (unidad: 'casos', 2021-2025)
+       * 'fallecidos_transito_total' (unidad: 'casos', 2021-2025)
+       * 'tasa_fallecidos_transito_100k' (unidad: 'tasa_100k', 2021-2025)
    - valor NUMERIC(14, 2) NOT NULL
    - unidad VARCHAR(50)
 

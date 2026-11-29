@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { ApiError, askConsultor, type AskResponse } from '../api/client'
+import { formatearFuenteOficial } from '../config/indicadores'
 
 const PREGUNTAS_SUGERIDAS: readonly string[] = [
   'Top 5 departamentos por tasa de fallecidos en tránsito en 2025',
@@ -496,7 +497,7 @@ export function ConsultorIA() {
 
           {/* Cita oficial trazable del INE */}
           <footer className="border-t border-slate-200 bg-[#F4F6F8]/60 px-5 py-3 text-[11px] text-[#475569]">
-            Fuente oficial: {respuesta.fuente_oficial}
+            Fuente oficial: {formatearFuenteOficial(respuesta.fuente_oficial)}
           </footer>
         </section>
       )}

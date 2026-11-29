@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
   ANIO_BASE_COMPARACION,
+  formatearFuenteOficial,
   formatearValor,
   formatearVariacion,
   type IndicadorMeta,
@@ -11,18 +12,19 @@ export interface FilaDepartamento {
   depto_cod: string
   departamento: string
   valor: number | null
-  valorBase2021: number | null
-  variacionVs2021: number | null
+  valorBase: number | null
+  variacionVsBase: number | null
   participacionNacional: number | null
 }
 
-type ColumnaOrden = 'depto_cod' | 'departamento' | 'valor' | 'variacionVs2021'
+type ColumnaOrden = 'depto_cod' | 'departamento' | 'valor' | 'variacionVsBase'
 type DireccionOrden = 'asc' | 'desc'
 
 interface DepartamentosTableProps {
   filas: FilaDepartamento[]
   meta: IndicadorMeta
   anio: number
+  anioBaseComparacion?: number | null
   deptoSeleccionado: string | null
   onSeleccionarDepto: (deptoCod: string) => void
   fuenteOficial: string
@@ -33,6 +35,7 @@ export function DepartamentosTable({
   filas,
   meta,
   anio,
+  anioBaseComparacion = ANIO_BASE_COMPARACION,
   deptoSeleccionado,
   onSeleccionarDepto,
   fuenteOficial,
@@ -40,6 +43,7 @@ export function DepartamentosTable({
 }: DepartamentosTableProps) {
   const [columnaOrden, setColumnaOrden] = useState<ColumnaOrden>('valor')
   const [direccionOrden, setDireccionOrden] = useState<DireccionOrden>('desc')
+  const mostrarVariacion = anioBaseComparacion !== null
 
   const handleOrdenar = (columna: ColumnaOrden) => {
     if (columnaOrden === columna) {
@@ -47,36 +51,41 @@ export function DepartamentosTable({
     } else {
       setColumnaOrden(columna)
       setDireccionOrden(
-        columna === 'valor' || columna === 'variacionVs2021' ? 'desc' : 'asc',
+        columna === 'valor' || columna === 'variacionVsBase' ? 'desc' : 'asc',
       )
     }
   }
+
+  const columnaEfectiva: ColumnaOrden =
+    !mostrarVariacion && columnaOrden === 'variacionVsBase'
+      ? 'valor'
+      : columnaOrden
 
   const filasOrdenadas = useMemo(() => {
     const copia = [...filas]
     copia.sort((a, b) => {
       const factor = direccionOrden === 'asc' ? 1 : -1
 
-      if (columnaOrden === 'depto_cod') {
+      if (columnaEfectiva === 'depto_cod') {
         return a.depto_cod.localeCompare(b.depto_cod) * factor
       }
-      if (columnaOrden === 'departamento') {
+      if (columnaEfectiva === 'departamento') {
         return a.departamento.localeCompare(b.departamento, 'es') * factor
       }
-      if (columnaOrden === 'valor') {
+      if (columnaEfectiva === 'valor') {
         const va = a.valor ?? -Infinity
         const vb = b.valor ?? -Infinity
         return (va - vb) * factor
       }
-      const va = a.variacionVs2021 ?? -Infinity
-      const vb = b.variacionVs2021 ?? -Infinity
+      const va = a.variacionVsBase ?? -Infinity
+      const vb = b.variacionVsBase ?? -Infinity
       return (va - vb) * factor
     })
     return copia
-  }, [filas, columnaOrden, direccionOrden])
+  }, [filas, columnaEfectiva, direccionOrden])
 
   const renderIconoOrden = (columna: ColumnaOrden) => {
-    if (columnaOrden !== columna) {
+    if (columnaEfectiva !== columna) {
       return <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />
     }
     return direccionOrden === 'asc' ? (
@@ -85,6 +94,9 @@ export function DepartamentosTable({
       <ArrowDown className="h-3.5 w-3.5 text-[#003876]" />
     )
   }
+
+  const totalColumnas =
+    3 + (meta.agregacion === 'sum' ? 1 : 0) + (mostrarVariacion ? 1 : 0)
 
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
@@ -143,16 +155,18 @@ export function DepartamentosTable({
                   Participación
                 </th>
               )}
-              <th scope="col" className="px-5 py-3 text-right">
-                <button
-                  type="button"
-                  onClick={() => handleOrdenar('variacionVs2021')}
-                  className="inline-flex items-center justify-end gap-1.5 hover:text-[#003876]"
-                >
-                  <span>Var. vs {ANIO_BASE_COMPARACION}</span>
-                  {renderIconoOrden('variacionVs2021')}
-                </button>
-              </th>
+              {mostrarVariacion && (
+                <th scope="col" className="px-5 py-3 text-right">
+                  <button
+                    type="button"
+                    onClick={() => handleOrdenar('variacionVsBase')}
+                    className="inline-flex items-center justify-end gap-1.5 hover:text-[#003876]"
+                  >
+                    <span>Var. vs {anioBaseComparacion}</span>
+                    {renderIconoOrden('variacionVsBase')}
+                  </button>
+                </th>
+              )}
             </tr>
           </thead>
 
@@ -160,7 +174,7 @@ export function DepartamentosTable({
             {cargando ? (
               Array.from({ length: 6 }).map((_, idx) => (
                 <tr key={idx}>
-                  <td colSpan={meta.agregacion === 'sum' ? 5 : 4} className="px-5 py-3.5">
+                  <td colSpan={totalColumnas} className="px-5 py-3.5">
                     <div className="h-4 w-full animate-pulse rounded bg-slate-100" />
                   </td>
                 </tr>
@@ -168,7 +182,7 @@ export function DepartamentosTable({
             ) : filasOrdenadas.length === 0 ? (
               <tr>
                 <td
-                  colSpan={meta.agregacion === 'sum' ? 5 : 4}
+                  colSpan={totalColumnas}
                   className="px-5 py-10 text-center text-sm text-[#475569]"
                 >
                   No se encontraron departamentos que coincidan con el filtro de búsqueda.
@@ -203,7 +217,7 @@ export function DepartamentosTable({
                     </td>
                     <td className="px-5 py-3 text-right font-semibold text-[#003876] tabular-nums">
                       {fila.valor !== null
-                        ? formatearValor(fila.valor, meta.decimales)
+                        ? `${formatearValor(fila.valor, meta.decimales)}${meta.unidadCorta === '%' ? '%' : ''}`
                         : 'N/D'}
                     </td>
                     {meta.agregacion === 'sum' && (
@@ -213,25 +227,27 @@ export function DepartamentosTable({
                           : 'N/D'}
                       </td>
                     )}
-                    <td className="px-5 py-3 text-right tabular-nums">
-                      {anio === ANIO_BASE_COMPARACION ? (
-                        <span className="text-xs text-[#475569]">Año base</span>
-                      ) : fila.variacionVs2021 === null ? (
-                        <span className="text-xs text-[#475569]">N/D</span>
-                      ) : (
-                        <span
-                          className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
-                            fila.variacionVs2021 > 0
-                              ? 'bg-slate-100 text-[#003876]'
-                              : fila.variacionVs2021 < 0
-                                ? 'bg-[#007BFF]/10 text-[#003876]'
-                                : 'bg-slate-100 text-[#475569]'
-                          }`}
-                        >
-                          {formatearVariacion(fila.variacionVs2021)}
-                        </span>
-                      )}
-                    </td>
+                    {mostrarVariacion && (
+                      <td className="px-5 py-3 text-right tabular-nums">
+                        {anio === anioBaseComparacion ? (
+                          <span className="text-xs text-[#475569]">Año base</span>
+                        ) : fila.variacionVsBase === null ? (
+                          <span className="text-xs text-[#475569]">N/D</span>
+                        ) : (
+                          <span
+                            className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
+                              fila.variacionVsBase > 0
+                                ? 'bg-slate-100 text-[#003876]'
+                                : fila.variacionVsBase < 0
+                                  ? 'bg-[#007BFF]/10 text-[#003876]'
+                                  : 'bg-slate-100 text-[#475569]'
+                            }`}
+                          >
+                            {formatearVariacion(fila.variacionVsBase)}
+                          </span>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 )
               })
@@ -241,7 +257,7 @@ export function DepartamentosTable({
       </div>
 
       <footer className="border-t border-slate-200 bg-[#F4F6F8]/60 px-5 py-3 text-[11px] text-[#475569]">
-        Fuente oficial: {fuenteOficial || 'INE Guatemala — Estadísticas Vitales y Hechos de Tránsito (2021–2025)'}
+        Fuente oficial: {formatearFuenteOficial(fuenteOficial)}
       </footer>
     </section>
   )

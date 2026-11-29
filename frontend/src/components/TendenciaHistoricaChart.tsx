@@ -10,7 +10,8 @@ import {
 } from 'recharts'
 import {
   formatearEjeCompacto,
-  formatearValor,
+  formatearFuenteOficial,
+  formatearValorConUnidad,
   type IndicadorMeta,
 } from '../config/indicadores'
 
@@ -23,6 +24,7 @@ interface TendenciaHistoricaChartProps {
   serie: PuntoTendencia[]
   meta: IndicadorMeta
   anioActivo: number
+  valorNacionalReferencia?: number | null
   deptoActivo: { depto_cod: string; nombre: string } | null
   onRestablecerNacional: () => void
   fuenteOficial: string
@@ -33,6 +35,7 @@ export function TendenciaHistoricaChart({
   serie,
   meta,
   anioActivo,
+  valorNacionalReferencia = null,
   deptoActivo,
   onRestablecerNacional,
   fuenteOficial,
@@ -44,14 +47,24 @@ export function TendenciaHistoricaChart({
       ? 'Total nacional (22 departamentos)'
       : 'Promedio departamental nacional'
 
-  const tieneDatos = serie.some((punto) => punto.valor !== null)
+  const puntosConDatos = serie.filter((punto) => punto.valor !== null)
+  const tieneDatos = puntosConDatos.length > 0
+  const esCorteUnico = serie.length === 1 && puntosConDatos.length === 1
+  const puntoUnico = esCorteUnico ? puntosConDatos[0] : null
+
+  const tituloPanel =
+    serie.length > 1
+      ? `Tendencia histórica ${serie[0].anio}–${serie[serie.length - 1].anio}`
+      : serie.length === 1
+        ? `Corte territorial · ${serie[0].anio}`
+        : 'Tendencia histórica'
 
   return (
     <section className="flex h-full flex-col justify-between rounded-xl border border-slate-200 bg-white p-5">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="font-display text-base font-bold text-[#003876]">
-            Tendencia histórica 2021–2025
+            {tituloPanel}
           </h2>
           <p className="mt-0.5 text-xs text-[#475569]">{tituloAlcance}</p>
         </div>
@@ -80,6 +93,56 @@ export function TendenciaHistoricaChart({
         ) : !tieneDatos ? (
           <div className="flex h-full items-center justify-center rounded-lg border border-dashed border-slate-200 bg-[#F4F6F8] p-6 text-center text-sm text-[#475569]">
             Sin serie histórica disponible para esta selección.
+          </div>
+        ) : esCorteUnico && puntoUnico && puntoUnico.valor !== null ? (
+          <div className="flex h-full flex-col justify-between rounded-lg border border-slate-200 bg-[#F4F6F8]/70 p-5">
+            <div>
+              <span className="inline-flex items-center rounded-full bg-[#FFD100] px-2.5 py-0.5 text-xs font-semibold text-[#003876] tabular-nums">
+                Corte anual único · {puntoUnico.anio}
+              </span>
+              <p className="mt-4 text-xs font-semibold uppercase tracking-wider text-[#475569]">
+                {deptoActivo
+                  ? `${deptoActivo.nombre} (Cód. ${deptoActivo.depto_cod})`
+                  : meta.agregacion === 'sum'
+                    ? 'Total nacional'
+                    : 'Promedio departamental'}
+              </p>
+              <p className="mt-1 font-display text-4xl font-bold text-[#003876] tabular-nums">
+                {formatearValorConUnidad(puntoUnico.valor, meta)}
+              </p>
+              <p className="mt-1 text-xs text-[#475569]">{meta.unidadEtiqueta}</p>
+            </div>
+
+            {deptoActivo && valorNacionalReferencia !== null && (
+              <div className="rounded-lg border border-slate-200 bg-white p-3.5 text-xs">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-[#475569]">
+                    Promedio departamental nacional ({puntoUnico.anio})
+                  </span>
+                  <span className="font-semibold text-[#003876] tabular-nums">
+                    {formatearValorConUnidad(valorNacionalReferencia, meta)}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex items-baseline justify-between gap-2 border-t border-slate-100 pt-1.5">
+                  <span className="text-[#475569]">Brecha frente al promedio</span>
+                  <span className="font-bold text-[#003876] tabular-nums">
+                    {puntoUnico.valor - valorNacionalReferencia > 0 ? '+' : ''}
+                    {formatearValorConUnidad(
+                      puntoUnico.valor - valorNacionalReferencia,
+                      meta,
+                    )}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <p className="text-xs leading-relaxed text-[#475569]">
+              Este cuadro oficial del INE publica un corte transversal para{' '}
+              <span className="font-semibold text-[#003876] tabular-nums">
+                {puntoUnico.anio}
+              </span>
+              , por lo que no se proyecta línea interanual.
+            </p>
           </div>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
@@ -124,8 +187,7 @@ export function TendenciaHistoricaChart({
                       <p className="mt-1 text-[#475569]">
                         {deptoActivo ? deptoActivo.nombre : 'Nacional'}:{' '}
                         <span className="font-bold text-[#003876] tabular-nums">
-                          {formatearValor(punto.valor, meta.decimales)}{' '}
-                          {meta.unidadCorta}
+                          {formatearValorConUnidad(punto.valor, meta)}
                         </span>
                       </p>
                     </div>
@@ -178,7 +240,7 @@ export function TendenciaHistoricaChart({
       </div>
 
       <footer className="mt-4 border-t border-slate-100 pt-3 text-[11px] text-[#475569]">
-        Fuente oficial: {fuenteOficial || 'INE Guatemala (2021–2025)'}
+        Fuente oficial: {formatearFuenteOficial(fuenteOficial)}
       </footer>
     </section>
   )
